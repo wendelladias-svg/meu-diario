@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Meu Diário Sincronizado</title>
+    
+    <!-- Estilos (Tailwind CSS) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Ícones (Phosphor Icons) -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <!-- Motores do React -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <!-- Babel para converter JSX no navegador -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom, 20px); }
+        body { -webkit-tap-highlight-color: transparent; background-color: #020617; }
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        
+        /* Estilização Customizada dos Sliders com Cores Dinâmicas */
+        input[type="range"] { -webkit-appearance: none; width: 100%; background: transparent; }
+        input[type="range"]::-webkit-slider-runnable-track { width: 100%; height: 8px; cursor: pointer; background: #1e293b; border-radius: 99px; }
+        input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; height: 24px; width: 24px; border-radius: 50%; cursor: pointer; margin-top: -8px; border: 3px solid #0f172a; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.3); }
+        
+        /* Classes específicas para as cores dos botões de arrastar */
+        .range-emerald::-webkit-slider-thumb { background: #10b981 !important; }
+        .range-rose::-webkit-slider-thumb { background: #f43f5e !important; }
+        .range-blue::-webkit-slider-thumb { background: #3b82f6 !important; }
+        
+        /* Ajuste de cor no input de data nativo para Dark Mode */
+        input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(1); opacity: 0.5; cursor: pointer; }
+    </style>
+
+    <!-- CARREGAMENTO SEGURO FIREBASE -->
+    <script>window.FirebaseModule = undefined;</script>
+    <script type="module">
+        try {
+            const appObj = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js");
+            const authObj = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js");
+            const firestoreObj = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+            window.FirebaseModule = { ...appObj, ...authObj, ...firestoreObj };
+        } catch (err) {
+            console.error("Falha ao carregar Firebase:", err);
+            window.FirebaseModule = null;
+        } finally {
+            window.dispatchEvent(new Event('firebase-loaded'));
+        }
+    </script>
+</head>
+<body class="bg-slate-950 text-slate-200 antialiased selection:bg-indigo-500/30">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useRef } = React;
+
+        const myFirebaseConfig = {
+            apiKey: "AIzaSyBo-JRIhQykx2kD67_Ij6o60TgA7Ydo7Dc",
+            authDomain: "meudiario-42b4b.firebaseapp.com",
+            projectId: "meudiario-42b4b",
+            storageBucket: "meudiario-42b4b.firebasestorage.app",
+            messagingSenderId: "748401019670",
+            appId: "1:748401019670:web:741fe102d331fc8e4d9e37"
+        };
+        const firebaseConfig = myFirebaseConfig;
+
+        let app, auth, db;
+        const appIdStr = "meu-diario-pessoal";
+
+        const formatDate = (date) => {
+            const d = new Date(date);
+            let month = '' + (d.getMonth() + 1);
+            let day = '' + d.getDate();
+            const year = d.getFullYear();
+            if (month.length < 2) month = '0' + month;
+            if (day.length < 2) day = '0' + day;
+            return [year, month, day].join('-');
+        };
+
+        const formatSleepDisplay = (decimal) => {
+            const totalMinutes = Math.round((decimal || 0) * 60);
+            const h = Math.floor(totalMinutes / 60);
+            const m = totalMinutes % 60;
+            if (m === 0) return `${h}h`;
+            return `${h}h ${m.toString().padStart(2, '0')}m`;
+        };
+
+        const HABITS = [
+            { id: 'academia', label: 'Academia', iconClass: 'ph-barbell', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30', active: 'bg-orange-500 text-white border-orange-400 shadow-orange-500/20' },
+            { id: 'alimentacao', label: 'Alimentação', iconClass: 'ph-fork-knife', color: 'bg-green-500/20 text-green-400 border-green-500/30', active: 'bg-green-500 text-white border-green-400 shadow-green-500/20' },
+            { id: 'leitura', label: 'Leitura', iconClass: 'ph-book-open', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30', active: 'bg-blue-500 text-white border-blue-400 shadow-blue-500/20' },
+            { id: 'estudos', label: 'Estudos', iconClass: 'ph-graduation-cap', color: 'bg-purple-500/20 text-purple-400 border-purple-500/30', active: 'bg-purple-500 text-white border-purple-400 shadow-purple-500/20' },
+            { id: 'financas', label: 'Finanças', iconClass: 'ph-wallet', color: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30', active: 'bg-emerald-500 text-white border-emerald-400 shadow-emerald-500/20' },
+            { id: 'cuidado', label: 'Cuidado Pessoal', iconClass: 'ph-heart', color: 'bg-rose-500/20 text-rose-400 border-rose-500/30', active: 'bg-rose-500 text-white border-rose-400 shadow-rose-500/20' }
+        ];
+
+        const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+        const WEEK_DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+        function App() {
+            const todayStr = useMemo(() => formatDate(new Date()), []);
+            
+            const getInitialDate = () => {
+                const saved = localStorage.getItem('diario_last_date');
+                return (saved && saved <= todayStr) ? saved : todayStr;
+            };
+
+            const [currentDate, setCurrentDate] = useState(getInitialDate);
+            const [activeTab, setActiveTab] = useState('registro'); 
+            const [calendarViewDate, setCalendarViewDate] = useState(new Date(getInitialDate() + 'T00:00:00'));
+            
+            const [entries, setEntries] = useState(() => {
+                const saved = localStorage.getItem('diario_v6_cache');
+                return saved ? JSON.parse(saved) : {};
+            });
+            
+            const [dataLoaded, setDataLoaded] = useState(false);
+            const [user, setUser] = useState(null);
+            const [isSaving, setIsSaving] = useState(false);
+            const [syncStatus, setSyncStatus] = useState('offline'); 
+            const [showSettings, setShowSettings] = useState(false);
+            const [customUserId, setCustomUserId] = useState("");
+
+            const saveTimeoutsRef = useRef({});
+            const isInitialLoadRef = useRef(true);
+
+            // --- Cálculos de Estatísticas ---
+            const stats = useMemo(() => {
+                const chartData = [];
+                const base = new Date();
+                for (let i = 6; i >= 0; i--) {
+                    const d = new Date(base); d.setDate(base.getDate() - i);
+                    const ds = formatDate(d);
+                    const day = entries[ds] || { metrics: { productivity: 0, stress: 0, sleep: 0 } };
+                    chartData.push({ 
+                        date: d.toLocaleDateString('pt-BR', { weekday: 'short' }), 
+                        productivity: Number(day.metrics.productivity) || 0,
+                        stress: Number(day.metrics.stress) || 0,
+                        sleep: Number(day.metrics.sleep) || 0
+                    });
+                }
+
+                const getMetricsAvg = (start, end) => {
+                    let p=0, s=0, sl=0, count=0;
+                    for (let i = start; i <= end; i++) {
+                        const d = new Date(); d.setDate(d.getDate() - i);
+                        const ds = formatDate(d);
+                        if (entries[ds]) {
+                            p += Number(entries[ds].metrics.productivity) || 0;
+                            s += Number(entries[ds].metrics.stress) || 0;
+                            sl += Number(entries[ds].metrics.sleep) || 0;
+                            count++;
+                        }
+                    }
+                    const div = count || 1;
+                    return { productivity: +(p/div).toFixed(1), stress: +(s/div).toFixed(1), sleep: +(sl/div).toFixed(1) };
+                };
+
+                const habitStats = (start, end) => {
+                    const counts = {}; let total = 0;
+                    HABITS.forEach(h => counts[h.id] = 0);
+                    for (let i = start; i <= end; i++) {
+                        const d = new Date(); d.setDate(d.getDate() - i);
+                        const ds = formatDate(d);
+                        if (entries[ds]?.habits) {
+                            HABITS.forEach(h => { if (entries[ds].habits[h.id]) { counts[h.id]++; total++; }});
+                        }
+                    }
+                    const days = end - start + 1;
+                    const rate = Math.round((total / (days * HABITS.length)) * 100) || 0;
+                    return { counts, rate };
+                };
+
+                const thisM = habitStats(0, 29);
+                const lastM = habitStats(30, 59);
+                const weekly = habitStats(0, 6);
+
+                let topId = HABITS[0].id, max = -1;
+                Object.entries(thisM.counts).forEach(([id, c]) => { if (c > max) { max = c; topId = id; }});
+
+                return {
+                    chartData,
+                    thisMonthAvg: getMetricsAvg(0, 29),
+                    lastMonthAvg: getMetricsAvg(30, 59),
+                    weeklyHabits: weekly.counts,
+                    weeklyRate: weekly.rate,
+                    monthlyRate: thisM.rate,
+                    lastMonthRate: lastM.rate,
+                    topHabit: HABITS.find(h=>h.id===topId) || HABITS[0],
+                    topHabitCount: max
+                };
+            }, [entries]);
+
+            const sleepImprovement = stats.lastMonthAvg.sleep === 0 ? (stats.thisMonthAvg.sleep > 0 ? 100 : 0) : Math.round(((stats.thisMonthAvg.sleep - stats.lastMonthAvg.sleep) / stats.lastMonthAvg.sleep) * 100);
+            const habitImprovement = stats.lastMonthRate === 0 ? (stats.monthlyRate > 0 ? 100 : 0) : Math.round(((stats.monthlyRate - stats.lastMonthRate) / stats.lastMonthRate) * 100);
+            const generalImprovement = Math.round((habitImprovement + sleepImprovement) / 2);
+
+            // --- Firebase Auth ---
+            useEffect(() => {
+                if (!window.FirebaseModule) return;
+                const initAuth = async () => {
+                    setSyncStatus('connecting');
+                    try {
+                        const cred = await window.FirebaseModule.signInAnonymously(auth);
+                        const storedUid = localStorage.getItem('diario_sync_id');
+                        const finalUid = storedUid || cred.user.uid;
+                        setUser({ uid: finalUid });
+                        if (!storedUid) localStorage.setItem('diario_sync_id', finalUid);
+                    } catch (e) { 
+                        setSyncStatus('error');
+                        setDataLoaded(true); 
+                    }
+                };
+                initAuth();
+            }, []);
+
+            // --- Firebase Sync ---
+            useEffect(() => {
+                if (!user || !db || !window.FirebaseModule) return;
+                const entriesRef = window.FirebaseModule.collection(db, 'artifacts', appIdStr, 'users', user.uid, 'entries');
+                const unsubscribe = window.FirebaseModule.onSnapshot(entriesRef, (snap) => {
+                    const fetched = {};
+                    snap.forEach(doc => fetched[doc.id] = doc.data());
+                    setEntries(prev => {
+                        const merged = { ...prev };
+                        Object.keys(fetched).forEach(date => {
+                            const cloud = fetched[date];
+                            const local = merged[date];
+                            if (!local || !local.updatedAt || cloud.updatedAt >= local.updatedAt) {
+                                merged[date] = cloud;
+                            }
+                        });
+                        localStorage.setItem('diario_v6_cache', JSON.stringify(merged));
+                        return merged;
+                    });
+                    setSyncStatus('synced');
+                    setDataLoaded(true);
+                    isInitialLoadRef.current = false;
+                }, (err) => {
+                    setSyncStatus('error');
+                    setDataLoaded(true);
+                });
+                return () => unsubscribe();
+            }, [user]);
+
+            // --- NOVO MOTOR DE SALVAMENTO INDEPENDENTE ---
+            const saveToCloud = (dateStr, dataToSave) => {
+                if (!user || !db || isInitialLoadRef.current) return;
+                setIsSaving(true);
+                
+                if (saveTimeoutsRef.current[dateStr]) {
+                    clearTimeout(saveTimeoutsRef.current[dateStr]);
+                }
+                
+                saveTimeoutsRef.current[dateStr] = setTimeout(async () => {
+                    try {
+                        const docRef = window.FirebaseModule.doc(db, 'artifacts', appIdStr, 'users', user.uid, 'entries', dateStr);
+                        await window.FirebaseModule.setDoc(docRef, dataToSave, { merge: true });
+                    } catch (error) {
+                        console.error(error);
+                    } finally { 
+                        setIsSaving(false); 
+                        delete saveTimeoutsRef.current[dateStr];
+                    }
+                }, 800);
+            };
+
+            const handleMetricChange = (metric, value) => {
+                const numValue = value === '' ? '' : Number(value);
+                setEntries(prev => {
+                    const current = prev[currentDate] || {
+                        isCompleted: false,
+                        metrics: { productivity: 5, stress: 5, sleep: 7 },
+                        habits: { academia: false, alimentacao: false, leitura: false, estudos: false, financas: false, cuidado: false }
+                    };
+                    const updatedEntry = {
+                        ...current,
+                        metrics: { ...current.metrics, [metric]: numValue },
+                        updatedAt: Date.now()
+                    };
+                    
+                    setTimeout(() => saveToCloud(currentDate, updatedEntry), 0);
+                    
+                    const next = { ...prev, [currentDate]: updatedEntry };
+                    localStorage.setItem('diario_v6_cache', JSON.stringify(next));
+                    return next;
+                });
+            };
+
+            const toggleHabit = (habitId) => {
+                setEntries(prev => {
+                    const current = prev[currentDate] || {
+                        isCompleted: false,
+                        metrics: { productivity: 5, stress: 5, sleep: 7 },
+                        habits: { academia: false, alimentacao: false, leitura: false, estudos: false, financas: false, cuidado: false }
+                    };
+                    const updatedEntry = {
+                        ...current,
+                        habits: { ...current.habits, [habitId]: !current.habits[habitId] },
+                        updatedAt: Date.now()
+                    };
+                    
+                    setTimeout(() => saveToCloud(currentDate, updatedEntry), 0);
+                    
+                    const next = { ...prev, [currentDate]: updatedEntry };
+                    localStorage.setItem('diario_v6_cache', JSON.stringify(next));
+                    return next;
+                });
+            };
+
+            const toggleDayCompletion = () => {
+                setEntries(prev => {
+                    const current = prev[currentDate] || {
+                        isCompleted: false,
+                        metrics: { productivity: 5, stress: 5, sleep: 7 },
+                        habits: { academia: false, alimentacao: false, leitura: false, estudos: false, financas: false, cuidado: false }
+                    };
+                    const updatedEntry = {
+                        ...current,
+                        isCompleted: !current.isCompleted,
+                        updatedAt: Date.now()
+                    };
+                    
+                    setTimeout(() => saveToCloud(currentDate, updatedEntry), 0);
+                    
+                    const next = { ...prev, [currentDate]: updatedEntry };
+                    localStorage.setItem('diario_v6_cache', JSON.stringify(next));
+                    return next;
+                });
+            };
+
+            const forcePush = async () => {
+                if (!user || !db || !window.FirebaseModule) return;
+                setIsSaving(true);
+                try {
+                    let totalPushed = 0;
+                    const allDates = Object.keys(entries);
+                    for (const date of allDates) {
+                        const entryData = entries[date];
+                        if (entryData) {
+                            const docRef = window.FirebaseModule.doc(db, 'artifacts', appIdStr, 'users', user.uid, 'entries', date);
+                            await window.FirebaseModule.setDoc(docRef, entryData, { merge: true });
+                            totalPushed++;
+                        }
+                    }
+                    alert(`SUCESSO! Todos os seus ${totalPushed} dias foram salvos na nuvem!`);
+                } catch (e) {
+                    alert("Erro ao enviar: " + e.message);
+                } finally { 
+                    setIsSaving(false); 
+                    setShowSettings(false);
+                }
+            };
+
+            const handleSetCurrentDate = (newDateStr) => {
+                if (newDateStr > todayStr) return;
+                setCurrentDate(newDateStr);
+                setCalendarViewDate(new Date(newDateStr + 'T00:00:00'));
+                localStorage.setItem('diario_last_date', newDateStr);
+            };
+
+            const changeDate = (offset) => {
+                const d = new Date(currentDate + 'T00:00:00');
+                d.setDate(d.getDate() + offset);
+                handleSetCurrentDate(formatDate(d));
+            };
+
+            const unificarID = () => {
+                const id = customUserId.trim();
+                if (id.length > 10) {
+                    localStorage.setItem('diario_sync_id', id);
+                    localStorage.removeItem('diario_v6_cache'); 
+                    window.location.reload();
+                }
+            };
+
+            if (!dataLoaded) return (
+                <div className="min-h-screen flex flex-col items-center justify-center bg-slate-950 gap-6">
+                    <div className="w-16 h-16 border-4 border-slate-800 border-t-indigo-500 rounded-full animate-spin"></div>
+                    <p className="font-black text-slate-400 uppercase tracking-widest text-sm">A aceder à Nuvem...</p>
+                </div>
+            );
+
+            // Variável de leitura para mostrar no UI
+            const currentEntry = entries[currentDate] || {
+                isCompleted: false,
+                metrics: { productivity: 5, stress: 5, sleep: 7 },
+                habits: { academia: false, alimentacao: false, leitura: false, estudos: false, financas: false, cuidado: false }
+            };
+
+            const habitsDone = Object.values(currentEntry.habits).filter(Boolean).length;
+            const habitProgress = (habitsDone / HABITS.length) * 100;
+
+            return (
+                <div className="min-h-screen pb-24 fade-in">
+                    
+                    {/* HEADER FIXO */}
+                    <header className="bg-slate-900/80 backdrop-blur-md shadow-md sticky top-0 z-40 border-b border-slate-800">
+                        <div className="max-w-3xl mx-auto px-6 py-4 flex justify-between items-center">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-indigo-500 text-white p-2 rounded-xl shadow-lg shadow-indigo-500/20 relative">
+                                    <i className="ph-bold ph-activity text-xl"></i>
+                                    {syncStatus === 'synced' && <div className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-400 border-2 border-slate-900 rounded-full shadow-sm" title="Sincronizado na Nuvem"></div>}
+                                </div>
+                                <h1 className="font-bold text-xl tracking-tight text-white">Meu Diário</h1>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                {isSaving && <span className="text-[9px] font-black text-indigo-400 animate-pulse uppercase tracking-widest">A gravar...</span>}
+                                <div className="text-xs font-medium text-slate-400 bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700 shadow-inner">
+                                    {todayStr === currentDate ? 'Hoje' : new Date(currentDate + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
+                                </div>
+                                <button onClick={() => setShowSettings(true)} className="p-2 hover:bg-slate-800 rounded-full transition-colors text-slate-400">
+                                    <i className="ph-bold ph-gear-six text-xl"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* MODAL CONFIGURAÇÕES */}
+                    {showSettings && (
+                        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                            <div className="bg-slate-900 border border-slate-800 rounded-[2.5rem] p-8 max-w-sm w-full shadow-2xl space-y-6">
+                                <div className="flex justify-between items-center">
+                                    <h3 className="text-xl font-black text-white">Sincronização</h3>
+                                    <button onClick={() => setShowSettings(false)} className="text-slate-500 hover:text-white"><i className="ph-bold ph-x text-2xl"></i></button>
+                                </div>
+                                <div className="space-y-4">
+                                    <div className="p-4 bg-indigo-500/10 border border-indigo-500/20 rounded-2xl">
+                                        <label className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-2 text-center">ID deste aparelho</label>
+                                        <div className="flex items-center gap-2">
+                                            <code className="flex-1 text-[11px] font-mono font-bold text-indigo-300 break-all text-center">{user?.uid}</code>
+                                            <button onClick={() => { navigator.clipboard.writeText(user.uid); alert("ID Copiado!"); }} className="p-2 bg-indigo-500 text-white rounded-lg shadow-sm"><i className="ph-bold ph-copy"></i></button>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="pt-4 border-t border-slate-800 space-y-3">
+                                        <label className="text-[10px] font-black text-emerald-500 uppercase tracking-widest block text-center">Resgatar Dados Antigos</label>
+                                        <p className="text-[10px] text-slate-400 text-center leading-tight">Se tem dias preenchidos neste PC que não aparecem no telemóvel, clique aqui:</p>
+                                        <button onClick={forcePush} className="w-full bg-emerald-500 text-white py-3 rounded-xl font-black shadow-lg shadow-emerald-500/20 uppercase text-xs tracking-widest hover:bg-emerald-600 transition-all">Forçar Envio Total</button>
+                                    </div>
+
+                                    <div className="pt-4 border-t border-slate-800 space-y-3">
+                                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block text-center">Ligar a outro ID</label>
+                                        <input value={customUserId} onChange={e=>setCustomUserId(e.target.value)} placeholder="Cole o ID aqui..." className="w-full p-4 bg-slate-950 border border-slate-800 rounded-2xl text-sm text-white outline-none"/>
+                                        <button onClick={unificarID} className="w-full bg-indigo-600 text-white py-4 rounded-2xl font-black shadow-lg shadow-indigo-500/20 uppercase text-xs tracking-widest hover:bg-indigo-500">Unificar Dados</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <main className="max-w-3xl mx-auto px-4 py-6">
+                        {/* ABA 1: REGISTRO */}
+                        {activeTab === 'registro' && (
+                            <div className="space-y-6">
+                                <div className="bg-slate-900 p-6 rounded-[2rem] shadow-lg shadow-black/20 border border-slate-800 flex flex-col gap-6 relative overflow-hidden">
+                                    <div className="absolute top-0 left-0 h-1 bg-indigo-500 transition-all duration-1000 shadow-[0_0_10px_rgba(99,102,241,0.8)]" style={{ width: `${habitProgress}%` }}></div>
+                                    
+                                    <div className="flex items-center justify-between">
+                                        <button onClick={() => changeDate(-1)} className="p-3 bg-slate-800/50 hover:bg-slate-800 rounded-full text-slate-400 hover:text-slate-200 transition-transform active:scale-90"><i className="ph-bold ph-caret-left text-2xl"></i></button>
+                                        <div className="flex flex-col items-center relative pb-3">
+                                            <span className="text-[10px] font-black text-indigo-400 uppercase tracking-[0.2em] mb-1">{new Date(currentDate+'T00:00:00').toLocaleDateString('pt-BR', { weekday: 'long' })}</span>
+                                            <input type="date" value={currentDate} onChange={e=>handleSetCurrentDate(e.target.value)} className="font-black text-3xl text-white bg-transparent outline-none cursor-pointer tracking-tighter" max={todayStr}/>
+                                            
+                                            {/* BOTÃO IR PARA HOJE */}
+                                            {currentDate !== todayStr && (
+                                                <button onClick={() => handleSetCurrentDate(todayStr)} className="absolute -bottom-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-[10px] font-bold tracking-widest uppercase transition-all hover:bg-indigo-500/30 border border-indigo-500/30 active:scale-95">
+                                                    Ir para Hoje
+                                                </button>
+                                            )}
+                                        </div>
+                                        <button onClick={() => changeDate(1)} disabled={currentDate >= todayStr} className={`p-3 rounded-full transition-transform active:scale-90 ${currentDate >= todayStr ? 'opacity-10 bg-transparent text-slate-600' : 'bg-slate-800/50 hover:bg-slate-800 text-slate-400 hover:text-slate-200'}`}><i className="ph-bold ph-caret-right text-2xl"></i></button>
+                                    </div>
+                                    <div className="flex items-center justify-between bg-slate-950 p-4 rounded-2xl border border-slate-800/50">
+                                        <div className="flex flex-col"><span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Hábitos Hoje</span><span className="text-xl font-black text-white">{habitsDone} de 6</span></div>
+                                        {currentEntry.isCompleted && <div className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 animate-in zoom-in shadow-md shadow-green-100"><i className="ph-bold ph-check-circle"></i> CONCLUÍDO</div>}
+                                    </div>
+                                </div>
+
+                                <section className="bg-slate-900 p-6 rounded-[2rem] shadow-lg shadow-black/20 border border-slate-800">
+                                    <h2 className="text-lg font-black mb-4 flex items-center gap-2 text-white"><i className="ph-bold ph-check-square-offset text-indigo-400"></i> Rotina Diária</h2>
+                                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                        {HABITS.map(h => {
+                                            const active = currentEntry.habits[h.id];
+                                            return (
+                                                <button key={h.id} onClick={() => toggleHabit(h.id)} className={`p-4 rounded-2xl border transition-all flex flex-col items-center gap-3 transform active:scale-95 ${active ? `${h.active}` : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700 shadow-inner'}`}>
+                                                    <i className={`ph-bold ${h.iconClass} text-3xl transition-transform ${active ? 'scale-110 drop-shadow-md' : 'opacity-80'}`}></i>
+                                                    <span className="font-bold text-xs uppercase tracking-wider text-center">{h.label}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </section>
+
+                                <section className="bg-slate-900 p-6 rounded-[2rem] shadow-lg shadow-black/20 border border-slate-800">
+                                    <h2 className="text-lg font-black mb-6 flex items-center gap-2 text-white"><i className="ph-bold ph-chart-line text-indigo-400"></i> Suas Métricas</h2>
+                                    <div className="space-y-10">
+                                        
+                                        {/* Produtividade */}
+                                        <div className="space-y-4">
+                                            <div className="flex justify-between items-end">
+                                                <span className="font-bold text-slate-400">Produtividade</span>
+                                                <span className="text-2xl font-black text-emerald-500">{Number(currentEntry.metrics.productivity || 0).toFixed(1)}<span className="text-xs text-slate-600">/10</span></span>
+                                            </div>
+                                            <input 
+                                                type="number" min="0" max="10" step="0.1" 
+                                                value={currentEntry.metrics.productivity} 
+                                                onChange={e=>handleMetricChange('productivity', e.target.value)}
+                                                className="hidden"
+                                            />
+                                            <input 
+                                                type="range" min="0" max="10" step="0.1" 
+                                                value={currentEntry.metrics.productivity} 
+                                                onChange={e=>handleMetricChange('productivity', e.target.value)}
+                                                className="range-emerald"
+                                            />
+                                        </div>
+
+                                        {/* Estresse */}
+                                        <div className="space-y-4">
+                                            <div className="flex justify-between items-end">
+                                                <span className="font-bold text-slate-400">Nível de Estresse</span>
+                                                <span className="text-2xl font-black text-rose-500">{Number(currentEntry.metrics.stress || 0).toFixed(1)}<span className="text-xs text-slate-600">/10</span></span>
+                                            </div>
+                                            <input 
+                                                type="range" min="0" max="10" step="0.1" 
+                                                value={currentEntry.metrics.stress} 
+                                                onChange={e=>handleMetricChange('stress', e.target.value)}
+                                                className="range-rose"
+                                            />
+                                        </div>
+
+                                        {/* Sono */}
+                                        <div className="space-y-4">
+                                            <div className="flex justify-between items-end">
+                                                <span className="font-bold text-slate-400">Qualidade do Sono</span>
+                                                <span className="text-2xl font-black text-blue-500">{formatSleepDisplay(currentEntry.metrics.sleep)}</span>
+                                            </div>
+                                            <input 
+                                                type="range" min="0" max="12" step={1/60} 
+                                                value={currentEntry.metrics.sleep} 
+                                                onChange={e=>handleMetricChange('sleep', e.target.value)}
+                                                className="range-blue"
+                                            />
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <button onClick={toggleDayCompletion} className={`w-full py-6 rounded-[2rem] font-black text-lg transition-all transform active:scale-95 shadow-xl ${currentEntry.isCompleted ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white border-none shadow-emerald-900/50' : 'bg-slate-900 border border-slate-700 text-slate-400 hover:text-white hover:border-slate-500'}`}>
+                                    {currentEntry.isCompleted ? 'DIA FINALIZADO ✓' : 'FECHAR O DIA'}
+                                </button>
+                            </div>
+                        )}
+
+                        {/* ABA 2: CALENDÁRIO */}
+                        {activeTab === 'calendario' && (
+                            <div className="bg-slate-900 p-6 rounded-[2rem] shadow-lg shadow-black/20 border border-slate-800 fade-in">
+                                <div className="flex items-center justify-between mb-8 px-2">
+                                    <button onClick={() => setCalendarViewDate(new Date(calendarViewDate.getFullYear(), calendarViewDate.getMonth()-1, 1))} className="p-3 bg-slate-950 border border-slate-800 rounded-full text-slate-400 hover:text-white"><i className="ph-bold ph-caret-left text-xl"></i></button>
+                                    <h2 className="text-xl font-black text-white tracking-tight">{MONTH_NAMES[calendarViewDate.getMonth()]} <span className="text-indigo-400">{calendarViewDate.getFullYear()}</span></h2>
+                                    <button onClick={() => setCalendarViewDate(new Date(calendarViewDate.getFullYear(), calendarViewDate.getMonth()+1, 1))} className="p-3 bg-slate-950 border border-slate-800 rounded-full text-slate-400 hover:text-white"><i className="ph-bold ph-caret-right text-xl"></i></button>
+                                </div>
+                                <div className="grid grid-cols-7 gap-2 text-center mb-4">{WEEK_DAYS.map(d => <span key={d} className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{d}</span>)}</div>
+                                <div className="grid grid-cols-7 gap-2">
+                                    {Array.from({ length: new Date(calendarViewDate.getFullYear(), calendarViewDate.getMonth(), 1).getDay() }).map((_, i) => <div key={i}></div>)}
+                                    {Array.from({ length: new Date(calendarViewDate.getFullYear(), calendarViewDate.getMonth()+1, 0).getDate() }).map((_, i) => {
+                                        const day = i+1;
+                                        const ds = `${calendarViewDate.getFullYear()}-${String(calendarViewDate.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+                                        const entry = entries[ds];
+                                        const isFuture = ds > todayStr;
+                                        
+                                        let bg = 'bg-slate-950 text-slate-500 hover:bg-slate-800 border border-slate-800/50';
+                                        if (!isFuture) {
+                                            if (entry?.isCompleted) bg = 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold shadow-sm';
+                                            else if (entry && Object.values(entry.habits).some(Boolean)) bg = 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 font-bold hover:bg-indigo-500/20';
+                                            else bg = 'bg-slate-950 text-rose-500/70 border border-rose-500/20 font-bold hover:bg-rose-500/10';
+                                        }
+
+                                        return <button key={day} onClick={() => { handleSetCurrentDate(ds); setActiveTab('registro'); }} disabled={isFuture} className={`aspect-square rounded-2xl flex items-center justify-center text-sm transition-all transform active:scale-90 ${bg} ${ds === currentDate && !isFuture ? 'ring-2 ring-indigo-500 ring-offset-2 ring-offset-slate-900 scale-110 z-10' : ''} ${isFuture ? 'opacity-30 cursor-not-allowed border-dashed' : ''}`}>{day}</button>;
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* ABA 3: ESTATÍSTICAS */}
+                        {activeTab === 'estatisticas' && (
+                            <div className="space-y-6 fade-in">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div className="bg-gradient-to-br from-emerald-600/20 to-teal-600/20 p-6 rounded-[2rem] text-white relative overflow-hidden shadow-lg shadow-black/20 border border-emerald-500/20">
+                                        <i className="ph-bold ph-trend-up absolute -right-4 -bottom-4 text-9xl opacity-10 text-emerald-400"></i>
+                                        <h3 className="font-bold text-[10px] uppercase tracking-widest mb-4 opacity-90 text-emerald-400">Sucesso Semanal</h3>
+                                        <span className="text-5xl font-black text-emerald-300">{stats.weeklyRate}%</span>
+                                    </div>
+                                    <div className="bg-gradient-to-br from-indigo-600/20 to-violet-600/20 p-6 rounded-[2rem] text-white relative overflow-hidden shadow-lg shadow-black/20 border border-indigo-500/20">
+                                        <i className="ph-bold ph-activity absolute -right-4 -bottom-4 text-9xl opacity-10 text-indigo-400"></i>
+                                        <h3 className="font-bold text-[10px] uppercase tracking-widest mb-4 opacity-90 text-indigo-400">Evolução Geral</h3>
+                                        <div className="flex items-baseline gap-2 mb-1">
+                                            <span className="text-5xl font-black text-indigo-300">{generalImprovement > 0 ? '+' : ''}{generalImprovement}%</span>
+                                        </div>
+                                        <p className="text-indigo-400/70 text-xs font-medium relative z-10">vs mês anterior</p>
+                                    </div>
+                                    <div className="bg-slate-900 p-6 rounded-[2rem] border border-slate-800 shadow-lg shadow-black/20 flex flex-col justify-between">
+                                        <div className="flex items-center gap-2 text-amber-500"><i className="ph-bold ph-trophy text-xl"></i><h3 className="font-bold text-[10px] uppercase tracking-widest text-slate-400">O Campeão</h3></div>
+                                        <div className="flex items-center gap-4 pt-2">
+                                            <div className={`p-4 rounded-2xl ${stats.topHabit.color} bg-slate-950 shadow-inner`}><i className={`ph-bold ${stats.topHabit.iconClass} text-3xl`}></i></div>
+                                            <div><span className="block text-xl font-black text-white leading-tight">{stats.topHabit.label}</span><span className="text-xs font-bold text-slate-500">{stats.topHabitCount} dias no mês</span></div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="bg-slate-900 p-8 rounded-[2.5rem] shadow-lg shadow-black/20 border border-slate-800">
+                                    <h2 className="text-lg font-black mb-10 text-white">Qualidade de Vida (7 dias)</h2>
+                                    
+                                    <div className="mb-14">
+                                        <h3 className="font-black text-slate-500 text-[10px] uppercase tracking-[0.3em] text-center mb-6">Produtividade vs Estresse</h3>
+                                        <div className="h-56 border-b border-slate-800 relative pb-2">
+                                            <div className="absolute inset-0 flex flex-col justify-between pointer-events-none opacity-20 z-0">
+                                                <div className="border-t border-slate-700 w-full"></div>
+                                                <div className="border-t border-slate-700 w-full"></div>
+                                                <div className="border-t border-slate-700 w-full"></div>
+                                            </div>
+                                            <div className="absolute left-0 right-0 border-t-2 border-emerald-500/50 z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.thisMonthAvg.productivity / 10) * 100, 100)}%` }}></div>
+                                            <div className="absolute left-0 right-0 border-t border-emerald-500/30 border-dotted z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.lastMonthAvg.productivity / 10) * 100, 100)}%` }}></div>
+                                            <div className="absolute left-0 right-0 border-t-2 border-rose-500/50 border-dashed z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.thisMonthAvg.stress / 10) * 100, 100)}%` }}></div>
+                                            <div className="absolute left-0 right-0 border-t border-rose-500/30 border-dotted z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.lastMonthAvg.stress / 10) * 100, 100)}%` }}></div>
+
+                                            <div className="relative w-full h-full flex items-end justify-between px-2 gap-4">
+                                                {stats.chartData.map((d, i) => (
+                                                    <div key={i} className="flex-1 flex flex-col items-center justify-end h-full group relative">
+                                                        <div className="flex items-end gap-1 w-full justify-center h-full">
+                                                            <div className="w-1/3 bg-emerald-500 rounded-t-sm shadow-[0_0_8px_rgba(16,185,129,0.3)] transition-all relative flex justify-center" style={{ height: `${(d.productivity / 10) * 100}%`, minHeight: d.productivity > 0 ? '4px' : '0' }}>
+                                                                {d.productivity > 0 && <span className="absolute -top-4 text-[9px] font-bold text-emerald-400">{d.productivity}</span>}
+                                                            </div>
+                                                            <div className="w-1/3 bg-rose-500 rounded-t-sm shadow-[0_0_8px_rgba(244,63,94,0.3)] transition-all relative flex justify-center" style={{ height: `${(d.stress / 10) * 100}%`, minHeight: d.stress > 0 ? '4px' : '0' }}>
+                                                                {d.stress > 0 && <span className="absolute -top-4 text-[9px] font-bold text-rose-400">{d.stress}</span>}
+                                                            </div>
+                                                        </div>
+                                                        <span className="text-[10px] font-bold text-slate-500 mt-2 text-center">{d.date}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="flex justify-center gap-6 mt-6 pt-4 text-[10px] font-bold text-slate-400 uppercase tracking-wider flex-wrap">
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t-2 border-solid border-emerald-500"></span> Produtividade</span>
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t border-dotted border-emerald-500/50"></span> Ant.</span>
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t-2 border-dashed border-rose-500"></span> Estresse</span>
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t border-dotted border-rose-500/50"></span> Ant.</span>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="space-y-12">
+                                        <h3 className="font-black text-slate-500 text-[10px] uppercase tracking-[0.3em] text-center mb-6">Horas de Sono</h3>
+                                        <div className="h-48 border-b border-slate-800 relative pb-2">
+                                            <div className="absolute left-0 right-0 border-t-2 border-blue-500 opacity-50 z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.thisMonthAvg.sleep/12)*100, 100)}%` }}>
+                                                <span className="absolute -top-5 right-0 text-[10px] font-black text-blue-400 uppercase tracking-widest">Média Atual: {formatSleepDisplay(stats.thisMonthAvg.sleep)}</span>
+                                            </div>
+                                            <div className="absolute left-0 right-0 border-t border-blue-400 border-dotted opacity-30 z-0 pointer-events-none" style={{ bottom: `${Math.min((stats.lastMonthAvg.sleep/12)*100, 100)}%` }}></div>
+                                            
+                                            <div className="relative w-full h-full flex items-end justify-between px-4 gap-6">
+                                                {stats.chartData.map((d, i) => (
+                                                    <div key={i} className="flex-1 flex flex-col items-center justify-end h-full group">
+                                                        <div className="w-full max-w-[2.5rem] bg-gradient-to-t from-blue-900 to-blue-500 rounded-t-md relative shadow-[0_0_10px_rgba(59,130,246,0.2)] transition-all border border-blue-400/20 border-b-0 flex justify-center" style={{ height: `${Math.min((d.sleep/12)*100, 100)}%`, minHeight: d.sleep > 0 ? '4px' : '0' }}>
+                                                            {d.sleep > 0 && <span className="absolute -top-6 text-[9px] font-black text-blue-200 bg-slate-800/90 px-1 py-0.5 rounded whitespace-nowrap border border-slate-700/50">{formatSleepDisplay(d.sleep)}</span>}
+                                                        </div>
+                                                        <span className="text-[10px] font-bold text-slate-500 mt-2 text-center">{d.date}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 mt-6 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t-2 border-solid border-blue-500"></span> Atual ({formatSleepDisplay(stats.thisMonthAvg.sleep)})</span>
+                                            <span className="flex items-center gap-2"><span className="w-4 border-t border-dotted border-blue-400/50"></span> Anterior ({formatSleepDisplay(stats.lastMonthAvg.sleep)})</span>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="space-y-8 pt-12 mt-12 border-t border-slate-800">
+                                        <h3 className="font-black text-slate-500 text-[10px] uppercase tracking-[0.3em] text-center">Consistência Semanal</h3>
+                                        <div className="space-y-6">
+                                            {HABITS.map(h => {
+                                                const count = stats.weeklyHabits[h.id] || 0;
+                                                return (
+                                                    <div key={h.id} className="flex items-center gap-4">
+                                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${count > 0 ? h.color : 'bg-slate-950 border border-slate-800 text-slate-600'}`}><i className={`ph-bold ${h.iconClass} text-xl`}></i></div>
+                                                        <div className="flex-1">
+                                                            <div className="flex justify-between mb-2"><span className="font-bold text-slate-300 text-sm">{h.label}</span><span className="font-black text-slate-500 text-xs">{count}/7</span></div>
+                                                            <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden border border-slate-800/50"><div className={`h-full transition-all duration-1000 ${h.active.split(' ')[0]}`} style={{ width: `${(count/7)*100}%` }}></div></div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    <nav className="fixed bottom-0 left-0 right-0 bg-slate-900/90 backdrop-blur-xl border-t border-slate-800 pb-safe z-50 shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+                        <div className="max-w-3xl mx-auto px-6 py-3 flex justify-between items-center text-slate-500">
+                            {[
+                                { id: 'registro', icon: 'ph-check-square-offset', label: 'Hoje' },
+                                { id: 'calendario', icon: 'ph-calendar-blank', label: 'Agenda' },
+                                { id: 'estatisticas', icon: 'ph-chart-pie-slice', label: 'Métricas' }
+                            ].map(btn => (
+                                <button key={btn.id} onClick={() => setActiveTab(btn.id)} className={`flex flex-col items-center gap-1 flex-1 transition-all ${activeTab === btn.id ? 'text-indigo-400 scale-105' : 'hover:text-slate-300'}`}>
+                                    <div className={`p-2 rounded-2xl transition-all ${activeTab === btn.id ? 'bg-indigo-500/10' : ''}`}><i className={`ph-fill ${btn.icon} text-2xl`}></i></div>
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-center">{btn.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </nav>
+                </div>
+            );
+        }
+
+        const renderApp = () => {
+            if (window.FirebaseModule) {
+                app = window.FirebaseModule.initializeApp(firebaseConfig);
+                auth = window.FirebaseModule.getAuth(app);
+                db = window.FirebaseModule.getFirestore(app);
+            }
+            const root = ReactDOM.createRoot(document.getElementById('root'));
+            root.render(<App />);
+        };
+
+        if (window.FirebaseModule !== undefined) { renderApp(); } 
+        else { window.addEventListener('firebase-loaded', renderApp); }
+    </script>
+</body>
+</html>
