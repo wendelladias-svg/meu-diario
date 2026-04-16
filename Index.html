@@ -59,6 +59,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
+        // O código React real
         const { useState, useMemo, useEffect, useRef } = React;
 
         const myFirebaseConfig = {
@@ -233,7 +234,8 @@
                         Object.keys(fetched).forEach(date => {
                             const cloud = fetched[date];
                             const local = merged[date];
-                            if (!local || !local.updatedAt || cloud.updatedAt >= local.updatedAt) {
+                            // Mantém o mais recente
+                            if (!local || !local.updatedAt || cloud.updatedAt > local.updatedAt) {
                                 merged[date] = cloud;
                             }
                         });
@@ -250,7 +252,7 @@
                 return () => unsubscribe();
             }, [user]);
 
-            // --- NOVO MOTOR DE SALVAMENTO INDEPENDENTE ---
+            // --- MOTOR DE SALVAMENTO INDEPENDENTE ---
             const saveToCloud = (dateStr, dataToSave) => {
                 if (!user || !db || isInitialLoadRef.current) return;
                 setIsSaving(true);
@@ -509,12 +511,6 @@
                                                 <span className="font-bold text-slate-400">Produtividade</span>
                                                 <span className="text-2xl font-black text-emerald-500">{Number(currentEntry.metrics.productivity || 0).toFixed(1)}<span className="text-xs text-slate-600">/10</span></span>
                                             </div>
-                                            <input 
-                                                type="number" min="0" max="10" step="0.1" 
-                                                value={currentEntry.metrics.productivity} 
-                                                onChange={e=>handleMetricChange('productivity', e.target.value)}
-                                                className="hidden"
-                                            />
                                             <input 
                                                 type="range" min="0" max="10" step="0.1" 
                                                 value={currentEntry.metrics.productivity} 
